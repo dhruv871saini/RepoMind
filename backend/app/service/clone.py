@@ -1,9 +1,22 @@
 from pathlib import Path
 from git import Repo
+from git.exc import GitCommandError
 import shutil
+from fastapi import HTTPException
+
+# from app.errors import ConflictError
 
 
 BASE_DIR = Path("repositories")
+
+
+def has_linked_worktrees(repo_path: Path) -> bool:
+    try:
+        listed = Repo(repo_path).git.worktree("list")
+    except GitCommandError:
+        return False
+    lines = [line for line in listed.splitlines() if line.strip()]
+    return len(lines) > 1
 
 
 def sanitize_repo_name(repo_url: str) -> str:
@@ -26,6 +39,11 @@ def clone_repo(repo_url: str, force: bool = False) -> dict:
     repo_path = BASE_DIR / repo_name
 
     if force and repo_path.exists():
+        if has_linked_worktrees(repo_path):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail= "Cannot force-wipe this clone while git worktrees exist"
+            )
         shutil.rmtree(repo_path)
         print(f" force wipe: deleted {repo_path}")
 
