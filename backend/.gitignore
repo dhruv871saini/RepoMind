@@ -13,6 +13,7 @@ __pycache__/
 # Environment variables (secrets/API keys)
 .env
 repositories/
+worktrees/
 
 # IDE / OS specific files
 .DS_Store
