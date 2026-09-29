@@ -23,6 +23,60 @@ def _hit_label(hit: dict) -> str:
     return f"[{src}] {path} :: {name}  score={score_s}"
 
 
+def search_contexts(
+    db: Session,
+    *,
+    repo_id: str,
+    question: str,
+    k: int = 8,
+    expand_graph: bool = True,
+    max_graph_chunks: int = 20,
+) -> dict[str, Any]:
+    question = (question or "").strip()
+    if not question:
+        raise ValueError("question is empty")
+    try:
+        repo_uuid = uuid.UUID(str(repo_id))
+    except ValueError as e:
+        raise ValueError("repo_id is invalid") from e
+
+    repo = db.query(Repository).filter(Repository.id == repo_uuid).first()
+    if repo is None:
+        raise LookupError("repository not found")
+    if repo.status != "ready":
+        raise RuntimeError(f"repository is not ready (status={repo.status})")
+
+    query_embedding = embed(question)
+    vector_hits = search_chunks(str(repo.id), query_embedding, n_results=max(1, k))
+    for hit in vector_hits:
+        hit["retrieval_source"] = "vector"
+
+    graph_hits: list[dict] = []
+    if expand_graph and vector_hits:
+        graph_hits = _expand_via_graph(
+            db,
+            repo_id=repo.id,
+            vector_hits=vector_hits,
+            max_extra=max_graph_chunks,
+        )
+
+    contexts = _merge_contexts(vector_hits, graph_hits)
+    return {
+        "repo_id": str(repo.id),
+        "question": question,
+        "contexts": [
+            {
+                "chunk_id": c["id"],
+                "content": c.get("content"),
+                "relevance_score": c.get("relevance_score"),
+                "retrieval_source": c.get("retrieval_source", "vector"),
+                "metadata": c.get("metadata") or {},
+            }
+            for c in contexts
+        ],
+    }
+
+
 def run_retriever(
     db: Session,
     *,
